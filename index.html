@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube Transcript & Translator</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --accent:#38bdf8; --text:#f1f5f9; --muted:#94a3b8; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg); color: var(--text); padding: 20px 14px;
+    }
+    .wrap { max-width: 780px; margin: 0 auto; background: var(--card); border-radius: 16px; padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,0.4); }
+    h1 { margin: 0 0 6px; font-size: 1.5rem; color: var(--accent); }
+    p.sub { margin: 0 0 18px; color: var(--muted); font-size: 0.92rem; }
+    .row { display: grid; grid-template-columns: 1fr auto; gap: 10px; margin-bottom: 12px; }
+    input[type="text"], select, button {
+      padding: 12px 14px; border-radius: 10px; border: 1px solid #334155;
+      background: #0f172a; color: var(--text); font-size: 0.95rem;
+    }
+    button.primary { background: var(--accent); color: #0f172a; font-weight: 800; border: none; cursor: pointer; }
+    button.primary:disabled { opacity: 0.6; cursor: wait; }
+    button.sec { background: #334155; border: none; cursor: pointer; font-weight: 600; color: var(--text); }
+    button.sec:hover { background: #475569; }
+    .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 14px; font-size: 0.9rem; }
+    .meta { font-size: 0.85rem; color: var(--muted); margin-bottom: 10px; min-height: 20px; }
+    textarea {
+      width: 100%; height: 300px; background: #0f172a; color: var(--text);
+      border: 1px solid #334155; border-radius: 10px; padding: 12px;
+      font-family: ui-monospace, monospace; font-size: 0.88rem; line-height: 1.5;
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+    @media (max-width: 560px) { .row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>YouTube Transcript & Translator</h1>
+    <p class="sub">Paste a YouTube link to get the exact verbatim transcript with timestamps in the original language or translated to English, Urdu, and more.</p>
+
+    <div class="row">
+      <input id="urlInput" type="text" placeholder="https://www.youtube.com/watch?v=..." />
+      <button class="primary" id="goBtn">Get Transcript</button>
+    </div>
+
+    <div class="controls">
+      <label>Output Language:
+        <select id="langSelect">
+          <option value="original">Same as Video (Original)</option>
+          <option value="en">English</option>
+          <option value="ur">Urdu (اردو)</option>
+          <option value="hi">Hindi (हिन्दी)</option>
+          <option value="ar">Arabic (العربية)</option>
+          <option value="es">Spanish</option>
+          <option value="fr">French</option>
+        </select>
+      </label>
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+        <input type="checkbox" id="verbatimCheck" checked />
+        Preserve exact wording & pauses (Verbatim)
+      </label>
+    </div>
+
+    <div class="meta" id="metaInfo">Ready. Enter a YouTube link above.</div>
+    <textarea id="output" placeholder="Transcript will appear here..." readonly></textarea>
+
+    <div class="actions">
+      <button class="sec" id="copyBtn">Copy Text</button>
+      <button class="sec" id="txtBtn">Download .TXT</button>
+      <button class="sec" id="srtBtn">Download .SRT</button>
+    </div>
+  </div>
+
+  <script>
+    const API_URL = "http://localhost:8000/api/transcript"; // Change after deploying backend
+    let lastSegments = [];
+    let lastMeta = { video_id: "transcript", output_language: "orig" };
+
+    const fmtTime = (sec) => {
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    };
+
+    const fmtSrt = (sec) => {
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = Math.floor(sec % 60);
+      const ms = Math.floor((sec % 1) * 1000);
+      return `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")},${String(ms).padStart(3,"0")}`;
+    };
+
+    document.getElementById("goBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("goBtn");
+      const url = document.getElementById("urlInput").value.trim();
+      const target_lang = document.getElementById("langSelect").value;
+      const preserve_verbatim = document.getElementById("verbatimCheck").checked;
+      const meta = document.getElementById("metaInfo");
+      const out = document.getElementById("output");
+
+      if (!url) { meta.textContent = "Please paste a valid YouTube link."; return; }
+      btn.disabled = true;
+      meta.textContent = "Fetching captions...";
+      out.value = "";
+
+      try {
+        const res = await fetch(API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url, target_lang, preserve_verbatim })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Failed");
+
+        lastSegments = data.segments;
+        lastMeta = data;
+        meta.textContent = `Available captions: ${data.available_languages.join(", ")} | Output: ${data.output_language} (${data.source_mode})`;
+        out.value = lastSegments.map(s => `[${fmtTime(s.start)}] ${s.text}`).join("\n");
+      } catch (e) {
+        meta.textContent = `Error: ${e.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    function downloadFile(name, content) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
+      a.download = name;
+      a.click();
+    }
+
+    document.getElementById("copyBtn").onclick = () => {
+      const val = document.getElementById("output").value;
+      if (!val) return;
+      navigator.clipboard.writeText(val);
+      const btn = document.getElementById("copyBtn");
+      btn.textContent = "Copied!";
+      setTimeout(() => btn.textContent = "Copy Text", 1200);
+    };
+    document.getElementById("txtBtn").onclick = () => {
+      if (!lastSegments.length) return;
+      const txt = lastSegments.map(s => `[${fmtTime(s.start)}] ${s.text}`).join("\n");
+      downloadFile(`${lastMeta.video_id}-${lastMeta.output_language}.txt`, txt);
+    };
+    document.getElementById("srtBtn").onclick = () => {
+      if (!lastSegments.length) return;
+      const srt = lastSegments.map((s, i) =>
+        `${i + 1}\n${fmtSrt(s.start)} --> ${fmtSrt(s.start + s.duration)}\n${s.text}\n`
+      ).join("\n");
+      downloadFile(`${lastMeta.video_id}-${lastMeta.output_language}.srt`, srt);
+    };
+  </script>
+</body>
+</html>
